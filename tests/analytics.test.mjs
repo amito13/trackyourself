@@ -74,11 +74,11 @@ test('SQLite excludes incomplete, deleted, skipped, and other-account data; only
   const db = new Database(':memory:');
   try {
     db.exec(`
-      CREATE TABLE workout_sessions (id TEXT, user_id TEXT, workout_date TEXT, started_at TEXT, status TEXT);
-      CREATE TABLE session_exercises (id TEXT, session_id TEXT, user_id TEXT, exercise_id TEXT, exercise_name TEXT, status TEXT, deleted_at TEXT, sort_order INTEGER);
+      CREATE TABLE workout_sessions (id TEXT, user_id TEXT, workout_date TEXT, started_at TEXT, status TEXT, completed_at TEXT);
+      CREATE TABLE session_exercises (id TEXT, session_id TEXT, user_id TEXT, exercise_id TEXT, exercise_name TEXT, status TEXT, deleted_at TEXT, sort_order INTEGER, muscle_group TEXT);
       CREATE TABLE exercise_sets (id TEXT, session_exercise_id TEXT, user_id TEXT, completed INTEGER, deleted_at TEXT, weight_type TEXT, tracking_type TEXT, weight_kg REAL, reps INTEGER);
-      INSERT INTO workout_sessions VALUES ('s', 'u', '2026-09-25', '2026-09-25', 'completed'), ('active', 'u', '2026-09-25', '2026-09-25', 'active'), ('other', 'v', '2026-09-25', '2026-09-25', 'completed');
-      INSERT INTO session_exercises VALUES ('e', 's', 'u', 'bench', 'Bench', 'completed', NULL, 0), ('skip', 's', 'u', 'skip', 'Skip', 'skipped', NULL, 1), ('del', 's', 'u', 'del', 'Deleted', 'completed', 'deleted', 2);
+      INSERT INTO workout_sessions VALUES ('s', 'u', '2026-09-25', '2026-09-25', 'completed', '2026-09-25T01:00'), ('active', 'u', '2026-09-25', '2026-09-25', 'active', NULL), ('other', 'v', '2026-09-25', '2026-09-25', 'completed', '2026-09-25T01:00');
+      INSERT INTO session_exercises VALUES ('e', 's', 'u', 'bench', 'Bench', 'completed', NULL, 0, 'Chest'), ('skip', 's', 'u', 'skip', 'Skip', 'skipped', NULL, 1, 'Back'), ('del', 's', 'u', 'del', 'Deleted', 'completed', 'deleted', 2, 'Legs');
       INSERT INTO exercise_sets VALUES
         ('good', 'e', 'u', 1, NULL, 'weighted', 'reps', 20, 10),
         ('incomplete', 'e', 'u', 0, NULL, 'weighted', 'reps', 999, 10),
@@ -93,5 +93,9 @@ test('SQLite excludes incomplete, deleted, skipped, and other-account data; only
     assert.equal(result[0].volume, 200);
     assert.equal(result[0].heaviest, 30);
     assert.equal(result[0].completed_sets, 3);
+    // Only weighted rep sets feed the 1RM estimate and the heaviest set's reps.
+    assert.equal(result[0].top_reps, 10);
+    assert.ok(Math.abs(result[0].e1rm - 20 * (1 + 10 / 30)) < 1e-9);
+    assert.equal(result[0].bw_reps, 10);
   } finally { db.close(); }
 });
