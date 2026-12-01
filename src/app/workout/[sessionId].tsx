@@ -13,9 +13,10 @@ import {
   Screen,
   Section,
 } from '@/components/ui';
-import { useTheme } from '@/constants/theme';
+import { bodyParts, useTheme } from '@/constants/theme';
 import type { Repositories } from '@/db/repositories';
 import { LocalStatus } from '@/features/app/local-status';
+import { AddCustomExercise } from '@/features/exercises/custom-exercise-form';
 import { useLocalQuery } from '@/hooks/use-local-query';
 import { errorMessage } from '@/utils/display';
 export default function WorkoutScreen() {
@@ -189,6 +190,22 @@ export default function WorkoutScreen() {
                 placeholderTextColor={colors.muted}
                 accessibilityLabel="Find an exercise"
               />
+              <AddCustomExercise
+                repositories={repositories!}
+                muscleGroups={Array.from(
+                  new Set([
+                    ...session.bodyParts,
+                    ...bodyParts,
+                    ...data.library.map((e) => e.muscle_group),
+                  ]),
+                )}
+                onCreated={(exercise) =>
+                  action(async () => {
+                    await repositories!.workouts.addExercise(sessionId, exercise.id);
+                    setAdding(false);
+                  })
+                }
+              />
               {data.library
                 .filter(
                   (e) =>
@@ -211,7 +228,10 @@ export default function WorkoutScreen() {
                       <View style={ui.between}>
                         <View style={ui.flex}>
                           <Text style={ui.body}>{e.name}</Text>
-                          <Text style={ui.small}>{e.muscle_group}</Text>
+                          <Text style={ui.small}>
+                            {e.muscle_group}
+                            {e.is_custom ? ' · Custom' : ''}
+                          </Text>
                         </View>
                         <Icon name="plus" color={colors.accent} />
                       </View>

@@ -21,7 +21,7 @@ export function createRepositories(database: LocalDatabase, runtime: RepositoryR
       }
     }, false),
     profile: new ProfileRepository(database, runtime),
-    exercises: new ExerciseRepository(database),
+    exercises: new ExerciseRepository(database, runtime),
     plans: new PlanRepository(database, runtime),
     workouts: new WorkoutRepository(database, runtime),
     history: new HistoryRepository(database),

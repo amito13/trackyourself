@@ -15,7 +15,15 @@ export interface Exercise {
   image_url: string | null;
   tracking_type: TrackingType;
   default_weight_type: WeightType;
+  /** 1 for an exercise the user created; 0 (or absent in cloud fetches) for the shared library. */
+  is_custom?: number;
   deleted_at: string | null;
+}
+export interface CustomExerciseInput {
+  name: string;
+  muscleGroup: string;
+  trackingType: TrackingType;
+  weightType: WeightType;
 }
 export interface WorkoutDay {
   id: string;
@@ -72,6 +80,7 @@ export interface SetInput {
 }
 export type MutableTable =
   | 'users'
+  | 'exercises'
   | 'workout_plans'
   | 'workout_days'
   | 'workout_day_body_parts'

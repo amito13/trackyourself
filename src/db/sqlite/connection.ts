@@ -1,4 +1,4 @@
-import { INITIAL_SCHEMA, SCHEMA_VERSION } from './schema';
+import { INITIAL_SCHEMA, MIGRATIONS, SCHEMA_VERSION } from './schema';
 
 export type SqlValue = string | number | null;
 export interface SqlConnection {
@@ -50,23 +50,33 @@ export class LocalDatabase {
   }
 
   async initialize(): Promise<void> {
+    // Foreign keys stay off until migrations finish: rebuilding a parent table
+    // (SQLite's only way to change a CHECK constraint) needs them disabled, and
+    // the pragma cannot change inside a transaction.
     await this.read((db) =>
-      db.execAsync(
-        'PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;',
-      ),
+      db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = OFF; PRAGMA busy_timeout = 5000;'),
     );
     await this.write(async (db) => {
-      const version = await db.getFirstAsync<{ user_version: number }>(
-        'PRAGMA user_version',
-      );
-      if ((version?.user_version ?? 0) > SCHEMA_VERSION) {
+      const version =
+        (await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version'))
+          ?.user_version ?? 0;
+      if (version > SCHEMA_VERSION) {
         throw new Error('This database requires a newer version of the app.');
       }
-      if (!version?.user_version) {
+      if (!version) {
         await db.execAsync(INITIAL_SCHEMA);
         await db.runAsync('INSERT INTO local_account(user_id) VALUES (?)', this.userId);
-        await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      } else {
+        for (let next = version + 1; next <= SCHEMA_VERSION; next++) {
+          await db.execAsync(MIGRATIONS[next]);
+        }
+        const broken = await db.getAllAsync('PRAGMA foreign_key_check');
+        if (broken.length) throw new Error('Database upgrade failed an integrity check');
       }
+      await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    }, false);
+    await this.read((db) => db.execAsync('PRAGMA foreign_keys = ON'));
+    await this.read(async (db) => {
       const account = await db.getFirstAsync<{ user_id: string }>(
         'SELECT user_id FROM local_account',
       );

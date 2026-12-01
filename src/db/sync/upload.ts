@@ -1,13 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Repositories, MutableTable } from '../repositories';
 
-const order: MutableTable[] = ['users', 'workout_plans', 'workout_days',
+// Custom exercises upload before the plans and workouts that reference them.
+const order: MutableTable[] = ['users', 'exercises', 'workout_plans', 'workout_days',
   'workout_day_body_parts', 'workout_day_exercises', 'workout_sessions',
   'session_exercises', 'exercise_sets'];
 
 export function cloudRow(row: Record<string, string | number | null>) {
   const result: Record<string, unknown> = { ...row };
-  for (const key of ['onboarding_done', 'is_active', 'completed']) {
+  for (const key of ['onboarding_done', 'is_active', 'completed', 'is_custom']) {
     if (key in result) result[key] = Boolean(result[key]);
   }
   if (typeof result.body_parts === 'string') result.body_parts = JSON.parse(result.body_parts);

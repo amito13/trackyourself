@@ -1,5 +1,52 @@
 // Local SQLite schema. Cloud PostgreSQL SQL remains in ../migrations/.
-export const SCHEMA_VERSION = 1;
+// INITIAL_SCHEMA always creates the latest version; MIGRATIONS[n] upgrades an
+// existing database from version n - 1 to n.
+export const SCHEMA_VERSION = 2;
+
+function exercisesTable(name: string) {
+  return `create table ${name} (
+  id text primary key not null,
+  name text not null check (length(trim(name)) > 0),
+  muscle_group text not null check (length(trim(muscle_group)) > 0),
+  image_url text,
+  tracking_type text not null default 'reps' check (tracking_type in ('reps', 'duration')),
+  default_weight_type text not null default 'weighted'
+    check (default_weight_type in ('weighted', 'bodyweight')),
+  is_custom integer not null default false,
+  created_by text references users(id),
+  created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  deleted_at text,
+  -- Library rows are shared; custom rows belong to the account that made them.
+  constraint exercise_owner check (
+    (is_custom and created_by is not null and image_url is null and length(name) <= 60)
+    or (not is_custom and created_by is null))
+);`;
+}
+const EXERCISE_INDEXES = `
+create unique index exercise_library_name on exercises(lower(name), muscle_group)
+  where not is_custom;
+create unique index custom_exercise_name on exercises(created_by, lower(name), muscle_group)
+  where is_custom and deleted_at is null;`;
+const CUSTOM_EXERCISE_TRIGGERS = `
+create trigger exercises_account_insert before insert on exercises
+when new.is_custom and not exists (select 1 from local_account where user_id = new.created_by)
+begin select raise(abort, 'Account mismatch'); end;
+create trigger exercises_account_update before update on exercises
+when new.is_custom and not exists (select 1 from local_account where user_id = new.created_by)
+begin select raise(abort, 'Account mismatch'); end;`;
+
+function pendingChangesTable(name: string) {
+  return `create table ${name} (
+  sequence integer primary key autoincrement,
+  table_name text not null check (table_name in ('users', 'exercises', 'workout_plans',
+    'workout_days', 'workout_day_body_parts', 'workout_day_exercises',
+    'workout_sessions', 'session_exercises', 'exercise_sets')),
+  record_id text not null,
+  revision integer not null default 1,
+  unique (table_name, record_id)
+);`;
+}
 export const INITIAL_SCHEMA = `
 create table users (
   id text primary key not null,
@@ -56,23 +103,8 @@ create table workout_day_body_parts (
 create unique index one_live_body_part_per_day
   on workout_day_body_parts(workout_day_id, body_part) where deleted_at is null;
 
-create table exercises (
-  id text primary key not null,
-  name text not null check (length(trim(name)) > 0),
-  muscle_group text not null check (length(trim(muscle_group)) > 0),
-  image_url text,
-  tracking_type text not null default 'reps' check (tracking_type in ('reps', 'duration')),
-  default_weight_type text not null default 'weighted'
-    check (default_weight_type in ('weighted', 'bodyweight')),
-  is_custom integer not null default false,
-  created_by text references users(id),
-  created_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  updated_at text not null default (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  deleted_at text,
-  -- Custom exercise creation is outside this MVP. Only the shared library is exposed.
-  constraint shared_library_only check (not is_custom and created_by is null)
-);
-create unique index exercise_library_name on exercises(lower(name), muscle_group);
+${exercisesTable('exercises')}
+${EXERCISE_INDEXES}
 
 create table workout_day_exercises (
   id text primary key not null,
@@ -163,15 +195,7 @@ create unique index one_live_set_number on exercise_sets(session_exercise_id, se
 
 -- A database file belongs to one account, including pending offline changes.
 create table local_account (user_id text primary key not null);
-create table pending_changes (
-  sequence integer primary key autoincrement,
-  table_name text not null check (table_name in ('users', 'workout_plans',
-    'workout_days', 'workout_day_body_parts', 'workout_day_exercises',
-    'workout_sessions', 'session_exercises', 'exercise_sets')),
-  record_id text not null,
-  revision integer not null default 1,
-  unique (table_name, record_id)
-);
+${pendingChangesTable('pending_changes')}
 create trigger users_account_insert before insert on users
 when not exists (select 1 from local_account where user_id = new.id)
 begin select raise(abort, 'Account mismatch'); end;
@@ -220,4 +244,30 @@ begin select raise(abort, 'Account mismatch'); end;
 create trigger exercise_sets_account_update before update on exercise_sets
 when not exists (select 1 from local_account where user_id = new.user_id)
 begin select raise(abort, 'Account mismatch'); end;
+${CUSTOM_EXERCISE_TRIGGERS}
 `;
+
+/**
+ * SQLite cannot drop CHECK constraints, so v2 rebuilds `exercises` (custom
+ * exercises) and `pending_changes` (new sync table). Runs with foreign keys
+ * OFF; the caller verifies `PRAGMA foreign_key_check` before committing.
+ */
+export const MIGRATIONS: Record<number, string> = {
+  2: `
+${exercisesTable('exercises_v2')}
+insert into exercises_v2 (id, name, muscle_group, image_url, tracking_type,
+  default_weight_type, created_at, updated_at, deleted_at)
+select id, name, muscle_group, image_url, tracking_type,
+  default_weight_type, created_at, updated_at, deleted_at from exercises;
+drop table exercises;
+alter table exercises_v2 rename to exercises;
+${EXERCISE_INDEXES}
+${CUSTOM_EXERCISE_TRIGGERS}
+
+${pendingChangesTable('pending_changes_v2')}
+insert into pending_changes_v2 (sequence, table_name, record_id, revision)
+select sequence, table_name, record_id, revision from pending_changes;
+drop table pending_changes;
+alter table pending_changes_v2 rename to pending_changes;
+`,
+};

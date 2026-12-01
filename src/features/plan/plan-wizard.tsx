@@ -1,4 +1,9 @@
 import { MuscleArt } from '@/components/workout/muscle-art';
+import {
+  AddCustomExercise,
+  EditCustomExercise,
+  exerciseKindLabel,
+} from '@/features/exercises/custom-exercise-form';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
@@ -45,6 +50,7 @@ export function PlanWizard({ editing = false }: { editing?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const initialized = useRef(false);
   const [fetching, setFetching] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   useEffect(() => {
     if (!data || initialized.current) return;
     initialized.current = true;
@@ -71,13 +77,14 @@ export function PlanWizard({ editing = false }: { editing?: boolean }) {
           'id,name,muscle_group,image_url,tracking_type,default_weight_type,deleted_at',
         )
         .is('deleted_at', null)
+        .eq('is_custom', false)
         .abortSignal(controller.signal);
       if (result.error) throw result.error;
       if (!result.data?.length)
         throw new Error('No exercises are available yet. Please try again later.');
-      const items = result.data as Exercise[];
-      await repositories.exercises.cache(items);
-      setLibrary(items);
+      await repositories.exercises.cache(result.data as Exercise[]);
+      // Re-read locally so the user's custom exercises stay in the list.
+      setLibrary(await repositories.exercises.list());
     } catch {
       setError(
         'Connect to the internet to download the exercise library, then try again.',
@@ -88,6 +95,7 @@ export function PlanWizard({ editing = false }: { editing?: boolean }) {
     }
   }
   const day = draft[dayIndex];
+  const hasLibrary = library.some((e) => !e.is_custom);
   const parts = Array.from(
     new Set([...bodyParts, ...library.map((e) => e.muscle_group)]),
   );
@@ -293,7 +301,7 @@ export function PlanWizard({ editing = false }: { editing?: boolean }) {
             </View>
           ) : (
             <>
-              {!library.length ? (
+              {!hasLibrary && (
                 <Card>
                   <Text style={ui.heading}>Your exercise library</Text>
                   <Text style={ui.muted}>
@@ -307,16 +315,19 @@ export function PlanWizard({ editing = false }: { editing?: boolean }) {
                     loading={fetching}
                   />
                 </Card>
-              ) : (
+              )}
+              {repositories && (
                 <>
-                  <TextInput
-                    style={ui.input}
-                    placeholder="Search exercises…"
-                    placeholderTextColor={colors.muted}
-                    value={search}
-                    onChangeText={setSearch}
-                    accessibilityLabel="Search exercises"
-                  />
+                  {library.length > 0 && (
+                    <TextInput
+                      style={ui.input}
+                      placeholder="Search exercises…"
+                      placeholderTextColor={colors.muted}
+                      value={search}
+                      onChangeText={setSearch}
+                      accessibilityLabel="Search exercises"
+                    />
+                  )}
                   {day.bodyParts.map((part) => (
                     <View key={part} style={ui.smallStack}>
                       <Section title={part} />
@@ -328,6 +339,31 @@ export function PlanWizard({ editing = false }: { editing?: boolean }) {
                         )
                         .map((exercise) => {
                           const selected = day.exerciseIds.includes(exercise.id);
+                          if (exercise.id === editingId) {
+                            return (
+                              <EditCustomExercise
+                                key={exercise.id}
+                                repositories={repositories}
+                                exercise={exercise}
+                                onClose={() => setEditingId(null)}
+                                onRenamed={(renamed) =>
+                                  setLibrary((previous) =>
+                                    previous.map((e) => (e.id === renamed.id ? renamed : e)),
+                                  )
+                                }
+                                onDeleted={(id) => {
+                                  setEditingId(null);
+                                  setLibrary((previous) => previous.filter((e) => e.id !== id));
+                                  setDraft((previous) =>
+                                    previous.map((d) => ({
+                                      ...d,
+                                      exerciseIds: d.exerciseIds.filter((e) => e !== id),
+                                    })),
+                                  );
+                                }}
+                              />
+                            );
+                          }
                           return (
                             <Pressable
                               key={exercise.id}
@@ -356,16 +392,19 @@ export function PlanWizard({ editing = false }: { editing?: boolean }) {
                                 <Text style={[ui.body, { fontWeight: '600' }]}>
                                   {exercise.name}
                                 </Text>
-                                <Text style={ui.small}>
-                                  {exercise.tracking_type === 'duration'
-                                    ? 'Time based'
-                                    : 'Reps'}{' '}
-                                  ·{' '}
-                                  {exercise.default_weight_type === 'bodyweight'
-                                    ? 'Bodyweight'
-                                    : 'Weighted'}
-                                </Text>
+                                <Text style={ui.small}>{exerciseKindLabel(exercise)}</Text>
                               </View>
+                              {!!exercise.is_custom && (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Edit ${exercise.name}`}
+                                  hitSlop={8}
+                                  onPress={() => setEditingId(exercise.id)}
+                                  style={{ padding: 4 }}
+                                >
+                                  <Icon name="edit-2" color={colors.muted} size={18} />
+                                </Pressable>
+                              )}
                               <Icon
                                 name={selected ? 'check-square' : 'square'}
                                 color={selected ? colors.accent : colors.muted}
@@ -378,6 +417,14 @@ export function PlanWizard({ editing = false }: { editing?: boolean }) {
                           e.muscle_group === part &&
                           e.name.toLowerCase().includes(search.toLowerCase()),
                       ) && <Text style={ui.muted}>No matching exercises.</Text>}
+                      <AddCustomExercise
+                        repositories={repositories}
+                        muscleGroups={[part]}
+                        onCreated={(exercise) => {
+                          setLibrary((previous) => [...previous, exercise]);
+                          updateDay({ exerciseIds: [...day.exerciseIds, exercise.id] });
+                        }}
+                      />
                     </View>
                   ))}
                 </>

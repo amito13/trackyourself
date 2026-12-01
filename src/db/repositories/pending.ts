@@ -3,6 +3,7 @@ import type { MutableTable, PendingChange } from './types';
 
 const TABLES: readonly MutableTable[] = [
   'users',
+  'exercises',
   'workout_plans',
   'workout_days',
   'workout_day_body_parts',
