@@ -1,7 +1,22 @@
 import { Tabs } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
+import { StyleSheet, View } from 'react-native';
+import { PlatformPressable } from '@react-navigation/elements';
+import type { BottomTabBarButtonProps } from '@react-navigation/bottom-tabs';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/constants/theme';
+// Android's ripple drawable caches the Pressable's backgroundColor, so the active
+// pill kept the previous theme's color after toggling light/dark. Paint the pill
+// on a plain View instead so it always follows the current theme.
+function TabBarButton({ style, ...props }: BottomTabBarButtonProps) {
+  const { backgroundColor, borderRadius, ...rest } = StyleSheet.flatten(style) ?? {};
+  return (
+    <View style={{ flex: rest.flex ?? 1, backgroundColor, borderRadius }}>
+      <PlatformPressable {...props} style={[rest, { flex: 1, borderRadius }]} />
+    </View>
+  );
+}
+
 export default function TabLayout() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
@@ -24,6 +39,7 @@ export default function TabLayout() {
           borderTopRightRadius: 26,
         },
         tabBarActiveBackgroundColor: colors.accentSoft,
+        tabBarButton: (props) => <TabBarButton {...props} />,
         tabBarItemStyle: { borderRadius: 18, marginHorizontal: 3, paddingVertical: 4, overflow: 'hidden' },
         tabBarLabelPosition: 'below-icon',
         tabBarLabelStyle: { fontSize: 11, lineHeight: 16, fontWeight: '600', marginBottom: 0 },
