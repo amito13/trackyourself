@@ -1,7 +1,7 @@
 // Local SQLite schema. Cloud PostgreSQL SQL remains in ../migrations/.
 // INITIAL_SCHEMA always creates the latest version; MIGRATIONS[n] upgrades an
 // existing database from version n - 1 to n.
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 function exercisesTable(name: string) {
   return `create table ${name} (
@@ -35,6 +35,14 @@ begin select raise(abort, 'Account mismatch'); end;
 create trigger exercises_account_update before update on exercises
 when new.is_custom and not exists (select 1 from local_account where user_id = new.created_by)
 begin select raise(abort, 'Account mismatch'); end;`;
+
+// One row per device database: when this install last copied the account's
+// cloud data down (after a reinstall or a new phone).
+const SYNC_STATE_TABLE = `create table sync_state (
+  id integer primary key not null check (id = 1),
+  restored_at text
+);
+insert into sync_state (id) values (1);`;
 
 function pendingChangesTable(name: string) {
   return `create table ${name} (
@@ -195,6 +203,7 @@ create unique index one_live_set_number on exercise_sets(session_exercise_id, se
 
 -- A database file belongs to one account, including pending offline changes.
 create table local_account (user_id text primary key not null);
+${SYNC_STATE_TABLE}
 ${pendingChangesTable('pending_changes')}
 create trigger users_account_insert before insert on users
 when not exists (select 1 from local_account where user_id = new.id)
@@ -270,4 +279,5 @@ select sequence, table_name, record_id, revision from pending_changes;
 drop table pending_changes;
 alter table pending_changes_v2 rename to pending_changes;
 `,
+  3: SYNC_STATE_TABLE,
 };

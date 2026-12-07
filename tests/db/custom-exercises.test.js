@@ -125,7 +125,7 @@ describe('editing custom exercises', () => {
   });
 });
 
-test('a version 1 database upgrades in place and keeps its data', async () => {
+test('a version 1 database upgrades to the latest version in place and keeps its data', async () => {
   // Build the database exactly as the previous release did.
   const v1 = readFileSync(new URL('./fixtures/schema-v1.sql', import.meta.url), 'utf8');
   const connection = new Database(':memory:');
@@ -138,7 +138,9 @@ test('a version 1 database upgrades in place and keeps its data', async () => {
   connection.exec('PRAGMA user_version = 1');
 
   const { repo, local } = await open(connection);
-  expect(await local.read((db) => db.getFirstAsync('PRAGMA user_version'))).toEqual({ user_version: 2 });
+  expect(await local.read((db) => db.getFirstAsync('PRAGMA user_version'))).toEqual({ user_version: 3 });
+  // Existing installs also pull their cloud copy down once after updating.
+  expect(await repo.restore.isDone()).toBe(false);
   expect(await local.read((db) => db.getFirstAsync('PRAGMA foreign_keys'))).toEqual({ foreign_keys: 1 });
   expect((await repo.exercises.list()).map((e) => e.id)).toEqual([benchId]);
   expect((await repo.pending.list()).map((c) => c.table_name)).toEqual(['users']);

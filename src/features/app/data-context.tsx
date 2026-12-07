@@ -1,19 +1,34 @@
 import { AppState } from 'react-native';
 import { addNetworkStateListener, getNetworkStateAsync } from 'expo-network';
 import { createSyncController, type SyncState } from '@/db/sync/controller';
+import { restoreFromCloud } from '@/db/sync/restore';
 import { uploadPending } from '@/db/sync/upload';
 import { supabase } from '@/lib/supabase';
 import type { Repositories } from '@/db/repositories';
 import { useAuthStore } from '@/state/auth-store';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
+/**
+ * checking/running: copying cloud data onto this device (fresh install).
+ * failed: could not reach the cloud; the user can retry or continue offline.
+ * ready: restored earlier, just now, or skipped for this launch.
+ */
+export type RestoreStatus = 'checking' | 'running' | 'failed' | 'ready';
+interface RestoreState {
+  status: RestoreStatus;
+  error: string | null;
+  retry: () => void;
+  skip: () => void;
+}
 interface DataState {
   repositories: Repositories | null;
   error: string | null;
   retry: () => void;
   sync: SyncState;
+  restore: RestoreState;
 }
 const DataContext = createContext<DataState>({
+  restore: { status: 'checking', error: null, retry: () => {}, skip: () => {} },
   sync: { status: 'pending', pending: 0, error: null, lastSyncedAt: null },
   repositories: null,
   error: null,
@@ -29,6 +44,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
   } | null>(null);
   const [sync, setSync] = useState<SyncState>({ status: 'pending', pending: 0, error: null, lastSyncedAt: null });
   const [attempt, setAttempt] = useState(0);
+  const [restore, setRestore] = useState<{
+    repositories: Repositories;
+    status: RestoreStatus;
+    error: string | null;
+  } | null>(null);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   useEffect(() => {
     const currentUser = useAuthStore.getState().user;
     if (!currentUser) return;
@@ -62,9 +83,33 @@ export function DataProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [user?.id, attempt]);
+  const repositories = state?.userId === user?.id ? (state?.repositories ?? null) : null;
   useEffect(() => {
-    const repositories = state?.userId === user?.id ? state?.repositories : null;
     if (!repositories) return;
+    let cancelled = false;
+    const update = (status: RestoreStatus, error: string | null = null) => {
+      if (!cancelled) setRestore({ repositories, status, error });
+    };
+    void (async () => {
+      try {
+        if (await repositories.restore.isDone()) return update('ready');
+        update('running');
+        await restoreFromCloud(repositories, supabase);
+        update('ready');
+      } catch (error) {
+        update('failed', error instanceof Error ? error.message : String(error));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [repositories, restoreAttempt]);
+  const restoreStatus: RestoreStatus =
+    restore?.repositories === repositories ? restore.status : 'checking';
+  useEffect(() => {
+    // Uploads wait for the restore: a fresh install must not push its empty
+    // profile or a new plan over the account's saved data.
+    if (!repositories || restoreStatus !== 'ready') return;
     const controller = createSyncController(repositories,
       (isCurrent) => uploadPending(repositories, supabase, isCurrent), setSync);
     controller.setActive(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
@@ -84,12 +129,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
       network.remove();
       appState.remove();
     };
-  }, [state, user?.id]);
+  }, [repositories, restoreStatus]);
   return (
     <DataContext.Provider
       value={{
         sync,
-        repositories: state?.userId === user?.id ? (state?.repositories ?? null) : null,
+        restore: {
+          status: restoreStatus,
+          error: restore?.repositories === repositories ? restore.error : null,
+          retry: () => setRestoreAttempt((n) => n + 1),
+          // Continue offline for this launch; the restore runs again next time.
+          skip: () => {
+            if (repositories) setRestore({ repositories, status: 'ready', error: null });
+          },
+        },
+        repositories,
         error: state?.userId === user?.id ? (state?.error ?? null) : null,
         retry: () => {
           setState(null);

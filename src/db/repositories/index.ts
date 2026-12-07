@@ -5,6 +5,7 @@ import { HistoryRepository } from './history';
 import { PendingRepository } from './pending';
 import { PlanRepository } from './plans';
 import { ProfileRepository } from './profile';
+import { RestoreRepository } from './restore';
 import type { RepositoryRuntime } from './types';
 import { WorkoutRepository } from './workouts';
 
@@ -27,6 +28,7 @@ export function createRepositories(database: LocalDatabase, runtime: RepositoryR
     history: new HistoryRepository(database),
     analytics: new AnalyticsRepository(database),
     pending: new PendingRepository(database),
+    restore: new RestoreRepository(database),
   };
 }
 export type Repositories = ReturnType<typeof createRepositories>;
